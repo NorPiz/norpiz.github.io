@@ -4,7 +4,7 @@ const sound = document.getElementById('sound');
 const track = document.getElementById('track');
 const SOUNDCLOUD = 'https://w.soundcloud.com';
 const FIRST_TRACK = 2314601576; // Neon Frenzy Battle
-const music = { volume: 40 }; // moved by the board behind the finish line, in road.js
+const music = { volume: 40, waits: true }; // road.js moves the volume, and stops the wait once you are through the painting
 const FADE = 4; // seconds, so it never jumps at anyone
 let fade = 0;
 let heard = 0;
@@ -72,8 +72,13 @@ track.onchange = () => {
   if (!track.matches(':focus-visible')) track.blur();
 };
 
-// the first step, the first jump or the first click on the road or a shop link starts it, once
-const first = () => { if (!asked && !document.body.classList.contains('text')) setMusic(true); };
+// it starts once, when you go through the painting. The first step only loads the player, so it is ready.
+// A browser wants a key, a click or a lifted finger before any sound, so these still count on the road.
+const first = () => {
+  if (asked || document.body.classList.contains('text')) return;
+  player.loading = 'eager';
+  if (!music.waits && navigator.userActivation?.hasBeenActive !== false) setMusic(true);
+};
 document.getElementById('road').addEventListener('pointerup', first);
 addEventListener('keydown', (e) => {
   if (/^(Arrow.*|Key[WASD]|Space)$/.test(e.code) && !e.target.closest?.('button, select')) first();

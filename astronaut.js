@@ -20,17 +20,12 @@ function round(geometry, color, line = 0.03) {
   return mesh;
 }
 
-function makeAstronaut(visorDrawing, stripes) {
-  const astronaut = new THREE.Group();
-  const add = (mesh, x, y, z, parent = astronaut) => { mesh.position.set(x, y, z); parent.add(mesh); return mesh; };
+// the body, arms and legs. tips are the colours of the hands and feet.
+function makeBody(tips) {
+  const body = new THREE.Group();
+  const add = body.put = (mesh, x, y, z, parent = body) => { mesh.position.set(x, y, z); parent.add(mesh); return mesh; };
 
   add(round(new THREE.CapsuleGeometry(0.33, 0.35, 6, 16), '#b2bcbe'), 0, 0.85, 0);
-  add(box(0.55, 0.62, 0.24, new THREE.MeshBasicMaterial({ map: stripes }), 0.03), 0, 0.92, -0.4);
-  add(round(new THREE.SphereGeometry(0.52, 28, 20), '#b2bcbe'), 0, 1.68, 0);
-
-  // the visor is my drawing, wrapped on the front of the helmet
-  const visor = new THREE.SphereGeometry(0.535, 28, 16, Math.PI / 2 - 0.98, 1.96, 0.98, 1.16);
-  add(new THREE.Mesh(visor, new THREE.MeshBasicMaterial({ map: visorDrawing })), 0, 1.68, 0);
 
   const limb = (x, y, radius, length, tip) => {
     const group = add(new THREE.Group(), x, y, 0);
@@ -38,19 +33,37 @@ function makeAstronaut(visorDrawing, stripes) {
     add(round(new THREE.SphereGeometry(radius * 1.2, 12, 10), tip), 0, -length - radius * 0.6, 0.03, group);
     return group;
   };
-  const armL = limb(0.42, 1.08, 0.11, 0.26, '#fff200');
-  const armR = limb(-0.42, 1.08, 0.11, 0.26, '#4b86f5');
-  const legL = limb(0.17, 0.48, 0.13, 0.2, '#f5533f');
-  const legR = limb(-0.17, 0.48, 0.13, 0.2, '#52dc86');
+  const armL = limb(0.42, 1.08, 0.11, 0.26, tips[0]);
+  const armR = limb(-0.42, 1.08, 0.11, 0.26, tips[1]);
+  const legL = limb(0.17, 0.48, 0.13, 0.2, tips[2]);
+  const legR = limb(-0.17, 0.48, 0.13, 0.2, tips[3]);
   armL.rotation.z = 0.3;
   armR.rotation.z = -0.3;
 
-  astronaut.pose = (step, jumping) => {
+  body.pose = (step, jumping) => {
     const swing = Math.sin(step) * 0.8;
     legL.rotation.x = jumping ? 0.5 : swing;
     legR.rotation.x = jumping ? -0.4 : -swing;
     armL.rotation.x = jumping ? -2.6 : -swing;
     armR.rotation.x = jumping ? -2.6 : swing;
   };
+  return body;
+}
+
+function makeAstronaut(visorDrawing, stripes) {
+  const astronaut = makeBody(['#fff200', '#4b86f5', '#f5533f', '#52dc86']);
+  astronaut.put(box(0.55, 0.62, 0.24, new THREE.MeshBasicMaterial({ map: stripes }), 0.03), 0, 0.92, -0.4);
+  astronaut.put(round(new THREE.SphereGeometry(0.52, 28, 20), '#b2bcbe'), 0, 1.68, 0);
+
+  // the visor is my drawing, wrapped on the front of the helmet
+  const visor = new THREE.SphereGeometry(0.535, 28, 16, Math.PI / 2 - 0.98, 1.96, 0.98, 1.16);
+  astronaut.put(new THREE.Mesh(visor, new THREE.MeshBasicMaterial({ map: visorDrawing })), 0, 1.68, 0);
   return astronaut;
+}
+
+// the grey one in front of the painting, before it becomes the astronaut
+function makeVisitor() {
+  const visitor = makeBody(Array(4).fill('#b2bcbe'));
+  visitor.put(round(new THREE.SphereGeometry(0.34, 24, 18), '#b2bcbe'), 0, 1.6, 0);
+  return visitor;
 }

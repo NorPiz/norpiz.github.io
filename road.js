@@ -1,7 +1,7 @@
 // The shops, in the order you meet them. Add a line here and a <section> in index.html to add one.
 const SHOPS = [
-  { id: 'reorbit', sign: 'Re-Orbit', color: '#fff200', height: 3.4, poster: 'reorbit.jpg', clip: 'video/reorbit.mp4' },
   { id: 'arcadium', sign: 'Arcadium Trip', color: '#52dc86', height: 3.8, clip: 'video/arcadium.mp4' },
+  { id: 'reorbit', sign: 'Re-Orbit', color: '#fff200', height: 3.4, poster: 'reorbit.jpg', clip: 'video/reorbit.mp4' },
   { id: 'darts', sign: 'Darts VR', color: '#f5533f', height: 4.2, poster: 'saloon.jpg', clip: 'video/darts.mp4' },
   { id: 'haunts', sign: 'What Haunts Us', color: '#4b86f5', height: 3.6, poster: 'haunts.jpg', clip: 'video/haunts.mp4' },
   { id: 'ragdoll', sign: 'Ragdoll', color: '#52dc86', height: 3.2, clip: 'video/ragdoll.mp4' },
@@ -110,7 +110,7 @@ function start() {
   });
   let nextDrop = 0;
   const splash = (x, z, count) => {
-    for (let i = 0; i < count && !calm; i++) {
+    for (let i = 0; i < count && !calm && !room; i++) {
       const drop = drops[nextDrop++ % drops.length];
       drop.material.color.set(colorAt(x, z));
       drop.position.set(x + (Math.random() - 0.5) * 0.5, 0.1, z + (Math.random() - 0.5) * 0.3);
@@ -262,7 +262,22 @@ function start() {
   scene.add(astronaut, shadow);
 
   // ---- walking
-  const me = { x: 0, y: 0, z: 0, fall: 0, turn: 0, step: 0, target: null };
+  const me = { x: 0, y: 0, z: 0, fall: 0, turn: Math.PI, step: 0, target: null };
+
+  // you start in front of the painting (gallery.js), then fall from the sky
+  let room = makeGallery(calm);
+  let falling = false;
+  let high = 0; // how far up the camera is during the fall
+  const leaveRoom = (fromSky) => {
+    me.target = room.next; // the shop of the link, if there was one
+    room.quiet();
+    room = null;
+    music.waits = false;
+    first(); // the music, in music.js
+    falling = fromSky && !calm;
+    high = falling ? 16 : 0;
+    Object.assign(me, { x: 0, y: high, z: 0, fall: 0, turn: 0 });
+  };
   const END = SHOPS[SHOPS.length - 1].z - 8;
 
   // the finish line, and far behind it the volume of the music: the knob follows the astronaut
@@ -327,7 +342,7 @@ function start() {
   });
 
   const point = (e) => {
-    const p = astronaut.position.clone().setY(1).project(camera);
+    const p = (room ? room.visitor : astronaut).position.clone().setY(1).project(camera);
     const dx = e.clientX - (p.x + 1) / 2 * innerWidth;
     const dy = e.clientY - (1 - p.y) / 2 * innerHeight;
     const far = Math.hypot(dx, dy);
@@ -346,7 +361,7 @@ function start() {
   canvas.onpointerdown = (e) => {
     canvas.setPointerCapture(e.pointerId);
     aimAt(e);
-    finger.slides = aim.intersectObject(board).length > 0;
+    finger.slides = !room && aim.intersectObject(board).length > 0;
     if (finger.slides) { slide(e); return; }
     finger.down = true; finger.time = performance.now(); point(e);
   };
@@ -362,8 +377,12 @@ function start() {
       if (document.body.classList.contains('text')) return;
       e.preventDefault();
       const shop = SHOPS.find((s) => '#' + s.id === link.getAttribute('href'));
-      me.target = { x: shop.side * 1.2, z: shop.z + (camera.aspect < 0.8 ? 7.5 : 5) };
-      if (matchMedia('(prefers-reduced-motion: reduce)').matches) { me.x = me.target.x; me.z = me.target.z; }
+      const target = { x: shop.side * 1.2, z: shop.z + (camera.aspect < 0.8 ? 7.5 : 5) };
+      // from the room, a link jumps into the painting first
+      if (room && !calm) { room.next = target; room.leap(me); return; }
+      if (room) leaveRoom(false);
+      me.target = target;
+      if (calm) { me.x = me.target.x; me.z = me.target.z; }
     };
   }
 
@@ -376,6 +395,15 @@ function start() {
     }
   }
 
+  function placeBubble() {
+    if (!bubble.textContent) return;
+    camera.updateMatrixWorld();
+    const head = new THREE.Vector3(me.x, me.y + 2.4, me.z).project(camera);
+    const half = bubble.offsetWidth / 2 + 12;
+    bubble.style.left = Math.max(half, Math.min(innerWidth - half, (head.x + 1) / 2 * innerWidth)) + 'px';
+    bubble.style.top = (1 - head.y) / 2 * innerHeight + 'px';
+  }
+
   function update(dt) {
     const oldX = me.x;
     const key = (a, b) => (held.has(a) || held.has(b) ? 1 : 0);
@@ -384,6 +412,7 @@ function start() {
     let speed = 6;
     // a short press is a jump, so wait a little before walking
     if (finger.down && performance.now() - finger.time > 180) { dx = finger.x; dz = finger.z; }
+    if (room?.dive) dx = dz = 0;
     if (dx || dz) me.target = null;
     if (me.target) {
       dx = me.target.x - me.x; dz = me.target.z - me.z;
@@ -396,22 +425,32 @@ function start() {
       const move = Math.min(speed * dt, me.target ? length : Infinity);
       me.x += dx / length * move;
       me.z += dz / length * move;
-      me.x = Math.max(-3.7, Math.min(3.7, me.x));
-      me.z = Math.max(END, Math.min(3, me.z));
+      const side = room ? 1.8 : 3.7;
+      me.x = Math.max(-side, Math.min(side, me.x));
+      me.z = Math.max(room ? room.wall : END, Math.min(3, me.z));
       const angle = Math.atan2(dx, dz) - me.turn;
       me.turn += Math.atan2(Math.sin(angle), Math.cos(angle)) * Math.min(1, dt * 12);
       const before = me.step;
       me.step += dt * (6 + speed);
-      // one splash each time a foot lands
-      if (me.y === 0 && Math.floor(before / Math.PI) !== Math.floor(me.step / Math.PI)) splash(me.x, me.z, 3);
+      // each time a foot lands: a splash on the road, a sound in the room
+      if (me.y === 0 && Math.floor(before / Math.PI) !== Math.floor(me.step / Math.PI)) { if (room) room.step(); else splash(me.x, me.z, 3); }
       started = true;
     } else {
       me.step = 0;
     }
     if (me.y > 0) {
       me.fall -= 18 * dt; me.y = Math.max(0, me.y + me.fall * dt);
-      if (me.y === 0) splash(me.x, me.z, 10);
+      if (me.y === 0) { splash(me.x, me.z, falling ? 24 : 10); falling = false; }
     }
+
+    if (room) {
+      show(room.dive ? null : 'hello');
+      const through = room.update(dt, me, camera);
+      placeBubble();
+      if (!through) return;
+      leaveRoom(true);
+    }
+    high += ((falling ? me.y : 0) - high) * Math.min(1, dt * 9);
 
     time += dt;
     swayRoad();
@@ -440,16 +479,10 @@ function start() {
     const phone = camera.aspect < 0.8;
     const back = phone ? 9.5 : 7.5;
     look += ((shop ? shop.side : 0) - look) * Math.min(1, dt * 3);
-    camera.position.set(me.x * 0.5 - look * 1.2, 3.1, me.z + back);
-    camera.lookAt(me.x * 0.5 + look * (phone ? 3.1 : 1.8), phone ? 0.9 : 1.5, me.z - 4);
+    camera.position.set(me.x * 0.5 - look * 1.2, 3.1 + high, me.z + back);
+    camera.lookAt(me.x * 0.5 + look * (phone ? 3.1 : 1.8), (phone ? 0.9 : 1.5) + high * 0.75, me.z - 4);
 
-    if (bubble.textContent) {
-      camera.updateMatrixWorld();
-      const head = new THREE.Vector3(me.x, me.y + 2.4, me.z).project(camera);
-      const half = bubble.offsetWidth / 2 + 12;
-      bubble.style.left = Math.max(half, Math.min(innerWidth - half, (head.x + 1) / 2 * innerWidth)) + 'px';
-      bubble.style.top = (1 - head.y) / 2 * innerHeight + 'px';
-    }
+    placeBubble();
   }
 
   const resize = () => {
@@ -464,7 +497,7 @@ function start() {
   renderer.setAnimationLoop((now) => {
     update(Math.min(0.05, (now - last) / 1000));
     last = now;
-    renderer.render(scene, camera);
+    renderer.render(room ? room.scene : scene, camera);
   });
 }
 
