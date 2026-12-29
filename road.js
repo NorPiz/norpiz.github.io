@@ -1,0 +1,335 @@
+// The shops, in the order you meet them. Add a line here and a <section> in index.html to add one.
+const SHOPS = [
+  { id: 'reorbit', sign: 'Re-Orbit', color: '#fff200', height: 3.4, poster: 'reorbit.jpg', clip: 'video/reorbit.mp4' },
+  { id: 'darts', sign: 'Darts VR', color: '#f5533f', height: 4.2, poster: 'saloon.jpg', clip: 'video/darts.mp4' },
+  { id: 'haunts', sign: 'What Haunts Us', color: '#4b86f5', height: 3.6, poster: 'haunts.jpg', clip: 'video/haunts.mp4' },
+  { id: 'ragdoll', sign: 'Ragdoll', color: '#52dc86', height: 3.2, clip: 'video/ragdoll.mp4' },
+  { id: 'music', sign: 'Music', color: '#fff200', height: 4 },
+  { id: 'email', sign: 'Email', color: '#f5533f', height: 3 },
+];
+const GAP = 15;
+const ROAD = 9;
+SHOPS.forEach((shop, i) => { shop.side = i % 2 ? 1 : -1; shop.z = -14 - i * GAP; });
+
+const canvas = document.getElementById('road');
+const mode = document.getElementById('mode');
+const textMode = (on) => {
+  document.body.classList.toggle('text', on);
+  mode.textContent = on ? 'Walk the road' : 'Text version';
+};
+mode.onclick = () => textMode(!document.body.classList.contains('text'));
+
+function start() {
+  const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
+  renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+  const scene = new THREE.Scene();
+  scene.background = new THREE.Color('#fff');
+  const camera = new THREE.PerspectiveCamera(50, 1, 0.1, 600);
+
+  const texture = (source) => {
+    const t = typeof source === 'string' ? new THREE.TextureLoader().load(source) : new THREE.CanvasTexture(source);
+    t.colorSpace = THREE.SRGBColorSpace;
+    t.anisotropy = 16;
+    return t;
+  };
+  const draw = (w, h, fn) => {
+    const c = document.createElement('canvas');
+    c.width = w; c.height = h;
+    fn(c.getContext('2d'));
+    return texture(c);
+  };
+
+  // wobbly stripes like in my astronaut drawing
+  const stripeEdge = (w, h, count, margin) => (i, y) => {
+    const width = (w - margin * 2) / count;
+    return margin + i * width + (Math.sin(y / h * 6.283 + i * 2) + Math.sin(y / h * 12.566 + i * 5) * 0.6) * width * 0.1;
+  };
+  const drawStripes = (w, h, colors, margin, line) => draw(w, h, (c) => {
+    const edge = stripeEdge(w, h, colors.length, margin);
+    c.lineWidth = line;
+    for (let i = 0; i <= colors.length; i++) {
+      c.beginPath();
+      for (let y = 0; y <= h; y += 8) c.lineTo(edge(i, y), y);
+      if (colors[i]) {
+        c.save();
+        for (let y = h; y >= 0; y -= 8) c.lineTo(edge(i + 1, y), y);
+        c.fillStyle = colors[i]; c.fill(); c.restore();
+      }
+    }
+    for (let i = 0; i <= colors.length; i++) {
+      c.beginPath();
+      for (let y = 0; y <= h; y += 8) c.lineTo(edge(i, y), y);
+      c.strokeStyle = '#111'; c.stroke();
+    }
+  });
+
+  // road and horizon
+  const roadColors = ['#fff200', '#f5533f', '#4b86f5', '#fff200', '#52dc86', '#f5533f'];
+  const stripes = drawStripes(1024, 2048, roadColors, 40, 13);
+  stripes.wrapT = THREE.RepeatWrapping;
+  stripes.repeat.y = 20;
+  const road = new THREE.Mesh(new THREE.PlaneGeometry(ROAD, 500, 6, 250), new THREE.MeshBasicMaterial({ map: stripes, transparent: true }));
+  road.rotation.x = -Math.PI / 2;
+  road.position.z = -230;
+  road.frustumCulled = false;
+  scene.add(road);
+
+  // the stripes sway slowly from side to side
+  const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const flatRoad = road.geometry.attributes.position.clone();
+  let time = 0;
+  const sway = (x, z) => (calm ? 0 : Math.sin(z * 0.4 + time * 1.6 + x * 0.7) * 0.22);
+  const swayRoad = () => {
+    const p = road.geometry.attributes.position;
+    for (let i = 0; i < p.count; i++) {
+      const x = flatRoad.getX(i);
+      p.setX(i, x + sway(x, road.position.z - flatRoad.getY(i)));
+    }
+    p.needsUpdate = true;
+  };
+
+  // which stripe is under this point
+  const edgeOfRoad = stripeEdge(1024, 2048, roadColors.length, 40);
+  const colorAt = (x, z) => {
+    const across = ((x - sway(x, z)) / ROAD + 0.5) * 1024;
+    const along = (250 + road.position.z - z) / 25;
+    const y = (1 - (along - Math.floor(along))) * 2048;
+    let i = 0;
+    while (i < roadColors.length - 1 && across > edgeOfRoad(i + 1, y)) i++;
+    return roadColors[i];
+  };
+
+  // drops of paint kicked up by the feet, in the colour of the stripe
+  const drops = Array.from({ length: 24 }, () => {
+    const drop = round(new THREE.SphereGeometry(0.14, 12, 10), '#fff', 0.03);
+    drop.life = 0;
+    drop.speed = new THREE.Vector3();
+    scene.add(drop);
+    return drop;
+  });
+  let nextDrop = 0;
+  const splash = (x, z, count) => {
+    for (let i = 0; i < count && !calm; i++) {
+      const drop = drops[nextDrop++ % drops.length];
+      drop.material.color.set(colorAt(x, z));
+      drop.position.set(x + (Math.random() - 0.5) * 0.5, 0.1, z + (Math.random() - 0.5) * 0.3);
+      drop.speed.set((Math.random() - 0.5) * 3, 2 + Math.random() * 1.5, (Math.random() - 0.5) * 3);
+      drop.life = 1;
+    }
+  };
+  const moveDrops = (dt) => {
+    for (const drop of drops) {
+      drop.life = Math.max(0, drop.life - dt * 1.6);
+      drop.visible = drop.life > 0;
+      drop.scale.setScalar(Math.max(0.01, drop.life));
+      drop.speed.y -= 9 * dt;
+      drop.position.addScaledVector(drop.speed, dt);
+      drop.position.y = Math.max(0.05, drop.position.y);
+    }
+  };
+  const horizon = new THREE.Mesh(new THREE.BoxGeometry(2000, 0.9, 0.1), flat('#111'));
+  horizon.position.z = -480;
+  scene.add(horizon);
+
+  // shops: only a front, held up by two planks
+  const white = flat('#fff');
+  for (const shop of SHOPS) {
+    const g = new THREE.Group();
+    const h = shop.height;
+    const put = (mesh, x, y, z) => { mesh.position.set(x, y, z); g.add(mesh); return mesh; };
+    put(box(5, h, 0.15, white), 0, h / 2, 0);
+    put(box(5.4, 0.9, 0.2, flat(shop.color)), 0, h + 0.3, 0.05);
+    const lettering = draw(1080, 180, (c) => {
+      c.font = "800 130px 'Shantell Sans', Arial";
+      c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillStyle = '#111';
+      c.fillText(shop.sign, 540, 98, 1040);
+    });
+    put(new THREE.Mesh(new THREE.PlaneGeometry(5.4, 0.9), new THREE.MeshBasicMaterial({ map: lettering, transparent: true })), 0, h + 0.3, 0.17);
+    put(box(1, 2, 0.06, flat(shop.color)), 1.6, 1, 0.17);
+    put(box(0.08, 0.08, 0.08, white, 0.03), 1.28, 1, 0.26);
+    const glass = put(box(2.7, 1.52, 0.06, shop.poster ? new THREE.MeshBasicMaterial({ map: texture(shop.poster) }) : flat('#d5dadb')), -0.75, 1.5, 0.17);
+    if (shop.clip && !calm) {
+      const video = shop.video = document.createElement('video');
+      video.muted = video.loop = video.playsInline = true;
+      video.preload = 'none';
+      video.src = shop.clip;
+      // the poster stays until the clip really plays, then the window takes the shape of the clip
+      video.addEventListener('playing', () => {
+        const map = new THREE.VideoTexture(video);
+        map.colorSpace = THREE.SRGBColorSpace;
+        map.needsUpdate = true;
+        glass.material = new THREE.MeshBasicMaterial({ map });
+        glass.scale.y = 2.7 * video.videoHeight / video.videoWidth / 1.52;
+      }, { once: true });
+    }
+    for (const x of [-1.8, 1.8]) put(box(0.14, h * 1.1, 0.14, white, 0.03), x, h * 0.45, -h * 0.22 - 0.25).rotation.x = 0.4;
+    g.position.set(shop.side * 7.4, 0, shop.z);
+    g.rotation.y = -shop.side * 0.6;
+    scene.add(g);
+  }
+
+  const backpack = drawStripes(256, 256, ['#fff200', '#f5533f', '#4b86f5', '#52dc86'], 0, 8);
+  const astronaut = makeAstronaut(texture('visor.jpg'), backpack);
+  const shadow = new THREE.Mesh(new THREE.CircleGeometry(0.5, 24), new THREE.MeshBasicMaterial({ color: '#111', transparent: true, opacity: 0.25 }));
+  shadow.rotation.x = -Math.PI / 2;
+  scene.add(astronaut, shadow);
+
+  // ---- walking
+  const me = { x: 0, y: 0, z: 0, fall: 0, turn: 0, step: 0, target: null };
+  const END = SHOPS[SHOPS.length - 1].z - 8;
+  const held = new Set();
+  const finger = { down: false, x: 0, z: 0, time: 0 };
+  let look = 0;
+  let started = false;
+  let playing;
+
+  const bubble = document.getElementById('bubble');
+  let spam = 0;
+  let lastPress = 0;
+
+  const jump = () => {
+    const now = performance.now();
+    if (now - lastPress > 1000) spam = 0;
+    lastPress = now;
+    const isGrounded = me.y === 0;
+    if (isGrounded) { me.fall = 7; me.y = 0.01; return; }
+    spam++;
+    if (spam === 3) {
+      bubble.textContent = 'yeah... isGrounded = false';
+      setTimeout(() => { bubble.textContent = ''; }, 4000);
+    }
+  };
+
+  let tabbed = false;
+  addEventListener('keydown', (e) => {
+    tabbed = e.code === 'Tab';
+    if (document.body.classList.contains('text') || e.ctrlKey || e.metaKey || e.altKey) return;
+    if (e.code === 'Space' && !e.target.closest?.('a, button')) { e.preventDefault(); if (!e.repeat) jump(); }
+    if (e.code.startsWith('Arrow') || /^Key[WASD]$/.test(e.code)) { e.preventDefault(); held.add(e.code); }
+  });
+  addEventListener('keyup', (e) => held.delete(e.code));
+  addEventListener('blur', () => {
+    held.clear(); finger.down = false;
+    // a click on the music player takes the keyboard, so take it back to keep walking (not after Tab)
+    if (document.activeElement.tagName === 'IFRAME' && !tabbed) setTimeout(() => canvas.focus());
+  });
+
+  const point = (e) => {
+    const p = astronaut.position.clone().setY(1).project(camera);
+    const dx = e.clientX - (p.x + 1) / 2 * innerWidth;
+    const dy = e.clientY - (1 - p.y) / 2 * innerHeight;
+    const far = Math.hypot(dx, dy);
+    finger.x = far > 25 ? dx / far : 0;
+    finger.z = far > 25 ? dy / far : 0;
+  };
+  canvas.onpointerdown = (e) => { canvas.setPointerCapture(e.pointerId); finger.down = true; finger.time = performance.now(); point(e); };
+  canvas.onpointermove = (e) => { if (finger.down) point(e); };
+  canvas.onpointercancel = () => { finger.down = false; };
+  canvas.onpointerup = () => { finger.down = false; if (performance.now() - finger.time < 180) jump(); };
+
+  for (const link of document.querySelectorAll('nav a')) {
+    link.onclick = (e) => {
+      if (document.body.classList.contains('text')) return;
+      e.preventDefault();
+      const shop = SHOPS.find((s) => '#' + s.id === link.getAttribute('href'));
+      me.target = { x: shop.side * 1.2, z: shop.z + (camera.aspect < 0.8 ? 7.5 : 5) };
+      if (matchMedia('(prefers-reduced-motion: reduce)').matches) { me.x = me.target.x; me.z = me.target.z; }
+    };
+  }
+
+  function show(id) {
+    if (document.getElementById(id)?.classList.contains('here')) return;
+    document.querySelector('section.here')?.classList.remove('here');
+    if (id) document.getElementById(id).classList.add('here');
+    for (const a of document.querySelectorAll('nav a')) {
+      if (a.getAttribute('href') === '#' + id) a.setAttribute('aria-current', 'true'); else a.removeAttribute('aria-current');
+    }
+  }
+
+  function update(dt) {
+    const key = (a, b) => (held.has(a) || held.has(b) ? 1 : 0);
+    let dx = key('ArrowRight', 'KeyD') - key('ArrowLeft', 'KeyA');
+    let dz = key('ArrowDown', 'KeyS') - key('ArrowUp', 'KeyW');
+    let speed = 6;
+    // a short press is a jump, so wait a little before walking
+    if (finger.down && performance.now() - finger.time > 180) { dx = finger.x; dz = finger.z; }
+    if (dx || dz) me.target = null;
+    if (me.target) {
+      dx = me.target.x - me.x; dz = me.target.z - me.z;
+      const left = Math.hypot(dx, dz);
+      speed = Math.min(16, 4 + left);
+      if (left < 0.2) { me.target = null; dx = dz = 0; }
+    }
+    const length = Math.hypot(dx, dz);
+    if (length) {
+      const move = Math.min(speed * dt, me.target ? length : Infinity);
+      me.x += dx / length * move;
+      me.z += dz / length * move;
+      me.x = Math.max(-3.7, Math.min(3.7, me.x));
+      me.z = Math.max(END, Math.min(3, me.z));
+      const angle = Math.atan2(dx, dz) - me.turn;
+      me.turn += Math.atan2(Math.sin(angle), Math.cos(angle)) * Math.min(1, dt * 12);
+      const before = me.step;
+      me.step += dt * (6 + speed);
+      // one splash each time a foot lands
+      if (me.y === 0 && Math.floor(before / Math.PI) !== Math.floor(me.step / Math.PI)) splash(me.x, me.z, 3);
+      started = true;
+    } else {
+      me.step = 0;
+    }
+    if (me.y > 0) {
+      me.fall -= 18 * dt; me.y = Math.max(0, me.y + me.fall * dt);
+      if (me.y === 0) splash(me.x, me.z, 10);
+    }
+
+    time += dt;
+    swayRoad();
+    moveDrops(dt);
+
+    astronaut.position.set(me.x, me.y, me.z);
+    astronaut.rotation.y = me.turn;
+    astronaut.pose(me.step, me.y > 0);
+    shadow.position.set(me.x, 0.02, me.z);
+
+    const shop = SHOPS.find((s) => me.z < s.z + 8 && me.z > s.z - 3);
+    show(shop ? shop.id : started ? null : 'hello');
+
+    // only the clip of the shop you stand at, not the ones a link runs past
+    const clip = me.target || document.body.classList.contains('text') ? undefined : shop?.video;
+    if (clip !== playing) { playing?.pause(); clip?.play().catch(() => {}); playing = clip; }
+
+    const phone = camera.aspect < 0.8;
+    const back = phone ? 9.5 : 7.5;
+    look += ((shop ? shop.side : 0) - look) * Math.min(1, dt * 3);
+    camera.position.set(me.x * 0.5 - look * 1.2, 3.1, me.z + back);
+    camera.lookAt(me.x * 0.5 + look * (phone ? 3.1 : 1.8), phone ? 0.9 : 1.5, me.z - 4);
+
+    if (bubble.textContent) {
+      camera.updateMatrixWorld();
+      const head = new THREE.Vector3(me.x, me.y + 2.4, me.z).project(camera);
+      const half = bubble.offsetWidth / 2 + 12;
+      bubble.style.left = Math.max(half, Math.min(innerWidth - half, (head.x + 1) / 2 * innerWidth)) + 'px';
+      bubble.style.top = (1 - head.y) / 2 * innerHeight + 'px';
+    }
+  }
+
+  const resize = () => {
+    renderer.setSize(innerWidth, innerHeight, false);
+    camera.aspect = innerWidth / innerHeight;
+    camera.updateProjectionMatrix();
+  };
+  addEventListener('resize', resize);
+  resize();
+
+  let last = 0;
+  renderer.setAnimationLoop((now) => {
+    update(Math.min(0.05, (now - last) / 1000));
+    last = now;
+    renderer.render(scene, camera);
+  });
+}
+
+// wait for the sign lettering, but not forever
+Promise.race([document.fonts.load("800 130px 'Shantell Sans'"), new Promise((ok) => setTimeout(ok, 1500))])
+  .catch(() => {})
+  .then(() => { try { start(); } catch (error) { console.error(error); textMode(true); mode.hidden = true; } });
