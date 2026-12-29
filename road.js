@@ -206,6 +206,7 @@ function start() {
   let look = 0;
   let started = false;
   let playing;
+  let onLine = false;
 
   const bubble = document.getElementById('bubble');
   let bubbleTimer;
@@ -230,7 +231,7 @@ function start() {
   let tabbed = false;
   addEventListener('keydown', (e) => {
     tabbed = e.code === 'Tab';
-    if (document.body.classList.contains('text') || e.ctrlKey || e.metaKey || e.altKey) return;
+    if (document.body.classList.contains('text') || e.target.closest?.('select') || e.ctrlKey || e.metaKey || e.altKey) return;
     if (e.code === 'Space' && !e.target.closest?.('a, button')) { e.preventDefault(); if (!e.repeat) jump(); }
     if (e.code.startsWith('Arrow') || /^Key[WASD]$/.test(e.code)) { e.preventDefault(); held.add(e.code); }
   });
@@ -249,19 +250,28 @@ function start() {
     finger.x = far > 25 ? dx / far : 0;
     finger.z = far > 25 ? dy / far : 0;
   };
-  const touchesBoard = (e) => {
-    const ray = new THREE.Raycaster();
-    ray.setFromCamera(new THREE.Vector2(e.clientX / innerWidth * 2 - 1, 1 - e.clientY / innerHeight * 2), camera);
-    return ray.intersectObject(board).length > 0;
+  // the volume can be dragged from anywhere on the road, even from very far
+  const aim = new THREE.Raycaster();
+  const aimAt = (e) => aim.setFromCamera(new THREE.Vector2(e.clientX / innerWidth * 2 - 1, 1 - e.clientY / innerHeight * 2), camera);
+  const front = new THREE.Plane(new THREE.Vector3(0, 0, 1), -board.position.z);
+  const slide = (e) => {
+    aimAt(e);
+    const hit = aim.ray.intersectPlane(front, new THREE.Vector3());
+    if (hit) music.volume = Math.max(0, Math.min(100, (hit.x / 6.8 + 0.5) * 100));
   };
   canvas.onpointerdown = (e) => {
-    canvas.setPointerCapture(e.pointerId); finger.down = true; finger.time = performance.now(); point(e);
-    finger.cheats = touchesBoard(e);
-    if (finger.cheats) say('why you are trying to touch the volume slider?');
+    canvas.setPointerCapture(e.pointerId);
+    aimAt(e);
+    finger.slides = aim.intersectObject(board).length > 0;
+    if (finger.slides) { slide(e); return; }
+    finger.down = true; finger.time = performance.now(); point(e);
   };
-  canvas.onpointermove = (e) => { if (finger.down) point(e); };
-  canvas.onpointercancel = () => { finger.down = false; };
-  canvas.onpointerup = () => { finger.down = false; if (performance.now() - finger.time < 180 && !finger.cheats) jump(); };
+  canvas.onpointermove = (e) => { if (finger.slides) slide(e); else if (finger.down) point(e); };
+  canvas.onpointercancel = () => { finger.down = finger.slides = false; };
+  canvas.onpointerup = () => {
+    if (finger.down && performance.now() - finger.time < 180) jump();
+    finger.down = finger.slides = false;
+  };
 
   for (const link of document.querySelectorAll('nav a')) {
     link.onclick = (e) => {
@@ -283,6 +293,7 @@ function start() {
   }
 
   function update(dt) {
+    const oldX = me.x;
     const key = (a, b) => (held.has(a) || held.has(b) ? 1 : 0);
     let dx = key('ArrowRight', 'KeyD') - key('ArrowLeft', 'KeyA');
     let dz = key('ArrowDown', 'KeyS') - key('ArrowUp', 'KeyW');
@@ -327,11 +338,11 @@ function start() {
     astronaut.pose(me.step, me.y > 0);
     shadow.position.set(me.x, 0.02, me.z);
 
-    // on the finish line, left is quiet and right is loud
-    if (me.z < END + 1.2) {
-      const target = Math.max(0, Math.min(100, (me.x + 2.6) / 5.2 * 100));
-      music.volume += (target - music.volume) * Math.min(1, dt * 4);
-    }
+    // walking on the finish line pushes the volume, left is quiet and right is loud
+    const wasOnLine = onLine;
+    onLine = me.z < END + 1.2;
+    if (onLine && !wasOnLine) say('why are you trying to touch the volume slider?');
+    if (onLine) music.volume = Math.max(0, Math.min(100, music.volume + (me.x - oldX) / 5.2 * 100));
     knob.position.x = (music.volume / 100 - 0.5) * 6.8;
 
     const shop = SHOPS.find((s) => me.z < s.z + 8 && me.z > s.z - 3);
