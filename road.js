@@ -133,18 +133,21 @@ function start() {
 
   // shops: only a front, held up by two planks
   const white = flat('#fff');
+  const lettering = (text) => {
+    const map = draw(1080, 180, (c) => {
+      c.font = "800 130px 'Shantell Sans', Arial";
+      c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillStyle = '#111';
+      c.fillText(text, 540, 98, 1040);
+    });
+    return new THREE.Mesh(new THREE.PlaneGeometry(5.4, 0.9), new THREE.MeshBasicMaterial({ map, transparent: true }));
+  };
   for (const shop of SHOPS) {
     const g = new THREE.Group();
     const h = shop.height;
     const put = (mesh, x, y, z) => { mesh.position.set(x, y, z); g.add(mesh); return mesh; };
     put(box(5, h, 0.15, white), 0, h / 2, 0);
     put(box(5.4, 0.9, 0.2, flat(shop.color)), 0, h + 0.3, 0.05);
-    const lettering = draw(1080, 180, (c) => {
-      c.font = "800 130px 'Shantell Sans', Arial";
-      c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillStyle = '#111';
-      c.fillText(shop.sign, 540, 98, 1040);
-    });
-    put(new THREE.Mesh(new THREE.PlaneGeometry(5.4, 0.9), new THREE.MeshBasicMaterial({ map: lettering, transparent: true })), 0, h + 0.3, 0.17);
+    put(lettering(shop.sign), 0, h + 0.3, 0.17);
     put(box(1, 2, 0.06, flat(shop.color)), 1.6, 1, 0.17);
     put(box(0.08, 0.08, 0.08, white, 0.03), 1.28, 1, 0.26);
     const glass = put(box(2.7, 1.52, 0.06, shop.poster ? new THREE.MeshBasicMaterial({ map: texture(shop.poster) }) : flat('#d5dadb')), -0.75, 1.5, 0.17);
@@ -177,6 +180,27 @@ function start() {
   // ---- walking
   const me = { x: 0, y: 0, z: 0, fall: 0, turn: 0, step: 0, target: null };
   const END = SHOPS[SHOPS.length - 1].z - 8;
+
+  // the finish line, and far behind it the volume of the music: the knob follows the astronaut
+  const checks = draw(1024, 128, (c) => {
+    c.fillStyle = '#fff'; c.fillRect(0, 0, 1024, 128);
+    c.fillStyle = '#111';
+    for (let i = 0; i < 32; i++) if ((i + (i >> 4)) % 2) c.fillRect(i % 16 * 64, (i >> 4) * 64, 64, 64);
+    c.lineWidth = 12; c.strokeStyle = '#111'; c.strokeRect(0, 0, 1024, 128);
+  });
+  const finish = new THREE.Mesh(new THREE.PlaneGeometry(8.8, 1.1), new THREE.MeshBasicMaterial({ map: checks }));
+  finish.rotation.x = -Math.PI / 2;
+  finish.position.set(0, 0.01, END + 0.3);
+  const board = new THREE.Group();
+  const hang = (mesh, x, y, z) => { mesh.position.set(x, y, z); board.add(mesh); return mesh; };
+  for (const x of [-4, 4]) hang(box(0.25, 4, 0.2, white), x, 2, -0.2);
+  hang(box(9.4, 2.4, 0.2, white), 0, 4, 0);
+  hang(box(9.4, 1.1, 0.25, flat('#4b86f5')), 0, 5.7, 0);
+  hang(lettering('Volume'), 0, 5.7, 0.2);
+  hang(new THREE.Mesh(new THREE.BoxGeometry(7.2, 0.14, 0.05), flat('#111')), 0, 4, 0.15);
+  const knob = hang(box(0.6, 1.3, 0.2, flat('#fff200')), 0, 4, 0.35);
+  board.position.z = END - 18;
+  scene.add(finish, board);
   const held = new Set();
   const finger = { down: false, x: 0, z: 0, time: 0 };
   let look = 0;
@@ -184,6 +208,12 @@ function start() {
   let playing;
 
   const bubble = document.getElementById('bubble');
+  let bubbleTimer;
+  const say = (text) => {
+    bubble.textContent = text;
+    clearTimeout(bubbleTimer);
+    bubbleTimer = setTimeout(() => { bubble.textContent = ''; }, 4000);
+  };
   let spam = 0;
   let lastPress = 0;
 
@@ -194,10 +224,7 @@ function start() {
     const isGrounded = me.y === 0;
     if (isGrounded) { me.fall = 7; me.y = 0.01; return; }
     spam++;
-    if (spam === 3) {
-      bubble.textContent = 'yeah... isGrounded = false';
-      setTimeout(() => { bubble.textContent = ''; }, 4000);
-    }
+    if (spam === 3) say('yeah... isGrounded = false');
   };
 
   let tabbed = false;
@@ -222,10 +249,19 @@ function start() {
     finger.x = far > 25 ? dx / far : 0;
     finger.z = far > 25 ? dy / far : 0;
   };
-  canvas.onpointerdown = (e) => { canvas.setPointerCapture(e.pointerId); finger.down = true; finger.time = performance.now(); point(e); };
+  const touchesBoard = (e) => {
+    const ray = new THREE.Raycaster();
+    ray.setFromCamera(new THREE.Vector2(e.clientX / innerWidth * 2 - 1, 1 - e.clientY / innerHeight * 2), camera);
+    return ray.intersectObject(board).length > 0;
+  };
+  canvas.onpointerdown = (e) => {
+    canvas.setPointerCapture(e.pointerId); finger.down = true; finger.time = performance.now(); point(e);
+    finger.cheats = touchesBoard(e);
+    if (finger.cheats) say('why you are trying to touch the volume slider?');
+  };
   canvas.onpointermove = (e) => { if (finger.down) point(e); };
   canvas.onpointercancel = () => { finger.down = false; };
-  canvas.onpointerup = () => { finger.down = false; if (performance.now() - finger.time < 180) jump(); };
+  canvas.onpointerup = () => { finger.down = false; if (performance.now() - finger.time < 180 && !finger.cheats) jump(); };
 
   for (const link of document.querySelectorAll('nav a')) {
     link.onclick = (e) => {
@@ -290,6 +326,13 @@ function start() {
     astronaut.rotation.y = me.turn;
     astronaut.pose(me.step, me.y > 0);
     shadow.position.set(me.x, 0.02, me.z);
+
+    // on the finish line, left is quiet and right is loud
+    if (me.z < END + 1.2) {
+      const target = Math.max(0, Math.min(100, (me.x + 2.6) / 5.2 * 100));
+      music.volume += (target - music.volume) * Math.min(1, dt * 4);
+    }
+    knob.position.x = (music.volume / 100 - 0.5) * 6.8;
 
     const shop = SHOPS.find((s) => me.z < s.z + 8 && me.z > s.z - 3);
     show(shop ? shop.id : started ? null : 'hello');
